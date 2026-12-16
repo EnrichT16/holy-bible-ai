@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, Pressable, ScrollView, ActivityIndicator, TextInput, Modal,
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import * as Speech from 'expo-speech';
+import * as Speech from '@/lib/speech';
 import { Ionicons } from '@expo/vector-icons';
 import { Lumen } from '@/theme/lumen';
 import { Screen, Card, Label } from '@/components/ui';

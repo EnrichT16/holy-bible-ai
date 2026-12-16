@@ -86,3 +86,18 @@ jobs:
 
       - name: Check the promises hold
         run: psql -v ON_ERROR_STOP=1 -f supabase/test/rls_test.sql
+
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: backend
+        run: pip install -r requirements.txt pytest
+      - name: Test
+        working-directory: backend
+        run: python -m pytest -q test_app.py

@@ -1,13 +1,21 @@
 """
 Holy Bible · AI Assisted — backend.
 
-A thin, secure proxy in front of the Claude API. The mobile app never holds
-the Anthropic key; it calls this service, which adds the key server-side and
-asks Claude to explain or answer questions about a passage.
+A thin, secure proxy in front of the study companion's brain. The mobile
+app never talks to a model directly; it calls this service.
+
+Free first (Anthony's standing rule, 16 December 2026): the companion runs
+on a free, open model by default, through any OpenAI-compatible endpoint
+such as Ollama on the free Oracle server (the same Llama brain as Oluchi
+Fire). The paid Claude API is used only if HOLYBIBLE_AI_PROVIDER is set to
+"claude" on purpose. With no brain connected the endpoint answers 503 and
+the app says gently that the guide is resting; Scripture and prayer never
+depend on it.
 
 Run locally:
     pip install -r requirements.txt
-    export ANTHROPIC_API_KEY=sk-ant-...
+    export HOLYBIBLE_BRAIN_URL=http://localhost:11434/v1   # Ollama
+    export HOLYBIBLE_BRAIN_MODEL=llama3.2:3b
     uvicorn app:app --reload --port 8000
 """
 from fastapi import FastAPI, HTTPException, Request
@@ -41,11 +49,39 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# ── The study companion's brain ──────────────────────────────────────
+# "free" (default): an open model behind an OpenAI-compatible endpoint,
+#   for example Ollama on the free Oracle server. No key, no bill.
+# "claude": the paid Claude API. Only when chosen on purpose.
+AI_PROVIDER = os.environ.get("HOLYBIBLE_AI_PROVIDER", "free").strip().lower()
+BRAIN_URL = os.environ.get("HOLYBIBLE_BRAIN_URL", "").rstrip("/")
+BRAIN_MODEL = os.environ.get("HOLYBIBLE_BRAIN_MODEL", "llama3.2:3b")
+# Optional: some free endpoints want a bearer token. Ollama does not.
+BRAIN_TOKEN = os.environ.get("HOLYBIBLE_BRAIN_TOKEN", "")
+
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-# Sonnet gives warm, careful reflections at a sensible cost. Override via env.
-MODEL = os.environ.get("HOLYBIBLE_MODEL", "claude-sonnet-5")
+CLAUDE_MODEL = os.environ.get("HOLYBIBLE_MODEL", "claude-sonnet-5")
 MAX_TOKENS = int(os.environ.get("HOLYBIBLE_MAX_TOKENS", "600"))
+
+
+def brain_ready() -> bool:
+    if AI_PROVIDER == "claude":
+        return bool(ANTHROPIC_API_KEY)
+    return bool(BRAIN_URL)
+
+
+def brain_model() -> str:
+    return CLAUDE_MODEL if AI_PROVIDER == "claude" else BRAIN_MODEL
+
+
+# Voice calls switch. Calls stay off until Anthony says so, even if
+# LiveKit values are present, so nothing goes live by accident.
+VOICE_CALLS_ENABLED = os.environ.get("HOLYBIBLE_VOICE_CALLS", "off").strip().lower() == "on"
+
+# Subscription switch. The app is free forever; this exists only so the
+# design in docs/SUBSCRIPTION-OPTION.md can never charge anyone by accident.
+SUBSCRIPTION_ENABLED = False
 
 # ── Voice calls (Phase 3 · Slice 2) ──────────────────────────────────
 # The app's Prayer Circle calls travel over LiveKit. This service holds
@@ -92,7 +128,7 @@ SYSTEM_PROMPT = (
 
 
 # ── Gentle abuse guard ────────────────────────────────────────────────
-# The endpoint spends real Anthropic credit, so each IP gets a fixed
+# The endpoint can spend real compute, so each IP gets a fixed
 # number of reflections per hour. In-memory is fine for one instance.
 RATE_LIMIT_PER_HOUR = int(os.environ.get("HOLYBIBLE_RATE_LIMIT", "20"))
 # Voice tokens are cheap to mint, so their bucket is roomier — enough
@@ -144,17 +180,22 @@ def health():
     return {
         "status": "online",
         "service": "holy-bible-backend",
-        "model": MODEL,
-        "claude_configured": bool(ANTHROPIC_API_KEY),
-        "voice_configured": bool(LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET),
+        "provider": AI_PROVIDER,
+        "model": brain_model(),
+        "guide_configured": brain_ready(),
+        "voice_configured": VOICE_CALLS_ENABLED and bool(LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET),
+        "subscription_enabled": SUBSCRIPTION_ENABLED,
         "giving_configured": bool(STRIPE_SECRET_KEY),
     }
 
 
 @app.post("/api/explain", response_model=ExplainResponse)
 async def explain(req: ExplainRequest, request: Request):
-    if not ANTHROPIC_API_KEY:
-        raise HTTPException(status_code=503, detail="AI guide not configured on the server.")
+    if not brain_ready():
+        raise HTTPException(
+            status_code=503,
+            detail="The guide is resting just now. Scripture and prayer work as always.",
+        )
     if not _within_rate_limit(_client_ip(request), _hits, RATE_LIMIT_PER_HOUR):
         raise HTTPException(
             status_code=429,
@@ -177,8 +218,51 @@ async def explain(req: ExplainRequest, request: Request):
             "might carry it into daily life."
         )
 
+    try:
+        if AI_PROVIDER == "claude":
+            answer = await _ask_claude(user_msg)
+        else:
+            answer = await _ask_free_brain(user_msg)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="Could not reach the guide just now.")
+    except _BrainError as e:
+        raise HTTPException(status_code=502, detail=f"Guide error ({e}).")
+
+    answer = answer.strip() or "No reflection was returned. Please try again."
+    return ExplainResponse(answer=answer, reference=req.reference, model=brain_model())
+
+
+class _BrainError(Exception):
+    pass
+
+
+async def _ask_free_brain(user_msg: str) -> str:
+    """Any OpenAI-compatible chat endpoint: Ollama, llama.cpp, vLLM."""
     payload = {
-        "model": MODEL,
+        "model": BRAIN_MODEL,
+        "max_tokens": MAX_TOKENS,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+    }
+    headers = {"content-type": "application/json"}
+    if BRAIN_TOKEN:
+        headers["authorization"] = f"Bearer {BRAIN_TOKEN}"
+    async with httpx.AsyncClient(timeout=90.0) as client:
+        r = await client.post(f"{BRAIN_URL}/chat/completions", json=payload, headers=headers)
+    if r.status_code != 200:
+        raise _BrainError(str(r.status_code))
+    data = r.json()
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    return str((choices[0].get("message") or {}).get("content", ""))
+
+
+async def _ask_claude(user_msg: str) -> str:
+    payload = {
+        "model": CLAUDE_MODEL,
         "max_tokens": MAX_TOKENS,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": user_msg}],
@@ -188,21 +272,13 @@ async def explain(req: ExplainRequest, request: Request):
         "anthropic-version": "2023-06-01",
         "content-type": "application/json",
     }
-
-    try:
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            r = await client.post(ANTHROPIC_URL, json=payload, headers=headers)
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"Could not reach the AI guide: {e}")
-
+    async with httpx.AsyncClient(timeout=45.0) as client:
+        r = await client.post(ANTHROPIC_URL, json=payload, headers=headers)
     if r.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"AI guide error ({r.status_code}).")
-
+        raise _BrainError(str(r.status_code))
     data = r.json()
     parts = [b.get("text", "") for b in data.get("content", []) if b.get("type") == "text"]
-    answer = "\n".join(parts).strip() or "No reflection was returned. Please try again."
-
-    return ExplainResponse(answer=answer, reference=req.reference, model=MODEL)
+    return "\n".join(parts)
 
 
 # ── Voice-room tokens ─────────────────────────────────────────────────
@@ -226,7 +302,7 @@ _ROOM_SHAPE = re.compile(r"^[0-9a-fA-F-]{16,64}$")
 
 @app.post("/api/call-token", response_model=CallTokenResponse)
 async def call_token(req: CallTokenRequest, request: Request):
-    if not (LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET):
+    if not (VOICE_CALLS_ENABLED and LIVEKIT_URL and LIVEKIT_API_KEY and LIVEKIT_API_SECRET):
         raise HTTPException(
             status_code=503,
             detail="The calling service is not configured on the server yet.",

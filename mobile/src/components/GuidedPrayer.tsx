@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, StyleSheet, Pressable, ScrollView, Animated, Easing, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
-import * as Speech from 'expo-speech';
+import * as Speech from '@/lib/speech';
 import { Ionicons } from '@expo/vector-icons';
 import { Lumen } from '@/theme/lumen';
 import { Screen, Card, Label } from '@/components/ui';
-import { announce } from '@/lib/a11y';
+import { announce, useReducedMotion } from '@/lib/a11y';
 
 /**
  * The guided prayer player — the illuminated-bead experience shared by the
@@ -24,6 +24,60 @@ export interface PrayerStep {
 }
 
 const SPEEDS = [0.5, 0.75, 1.0];
+const NATIVE_DRIVER = Platform.OS !== 'web';
+
+/**
+ * The bead being prayed: it lights up as you arrive and then breathes
+ * softly, like a candle. With "reduce motion" on, it simply shines —
+ * still bright and enlarged, with no movement at all.
+ */
+function CurrentBead({ beadKey, reduced }: { beadKey: string; reduced: boolean }) {
+  const arrive = useRef(new Animated.Value(reduced ? 1 : 0)).current;
+  const breathe = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (reduced) {
+      arrive.setValue(1);
+      breathe.setValue(0);
+      return;
+    }
+    arrive.setValue(0);
+    const lightUp = Animated.timing(arrive, {
+      toValue: 1,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: NATIVE_DRIVER,
+    });
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breathe, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE_DRIVER }),
+        Animated.timing(breathe, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE_DRIVER }),
+      ]),
+    );
+    lightUp.start(() => loop.start());
+    return () => {
+      lightUp.stop();
+      loop.stop();
+    };
+  }, [beadKey, reduced, arrive, breathe]);
+
+  const scale = reduced
+    ? 1.3
+    : Animated.add(
+        arrive.interpolate({ inputRange: [0, 1], outputRange: [1, 1.3] }),
+        breathe.interpolate({ inputRange: [0, 1], outputRange: [0, 0.08] }),
+      );
+  const haloOpacity = reduced
+    ? 0.55
+    : Animated.multiply(arrive, breathe.interpolate({ inputRange: [0, 1], outputRange: [0.45, 0.75] }));
+
+  return (
+    <View style={styles.beadSlot}>
+      <Animated.View style={[styles.beadHalo, { opacity: haloOpacity as any, transform: [{ scale: scale as any }] }]} />
+      <Animated.View style={[styles.bead, styles.beadCurrent, { transform: [{ scale: scale as any }] }]} />
+    </View>
+  );
+}
 
 export function GuidedPrayer({
   title,
@@ -35,6 +89,7 @@ export function GuidedPrayer({
   steps: PrayerStep[];
 }) {
   const router = useRouter();
+  const reducedMotion = useReducedMotion();
 
   const [index, setIndex] = useState(0);
   const [bead, setBead] = useState(1);
@@ -148,16 +203,16 @@ export function GuidedPrayer({
             color={index <= 1 ? Lumen.colors.bright : 'rgba(155,176,208,0.3)'}
           />
           <View style={styles.beadLine}>
-            {Array.from({ length: totalBeads }, (_, i) => (
-              <View
-                key={i}
-                style={[
-                  styles.bead,
-                  i < bead ? styles.beadDone : styles.beadTodo,
-                  i === bead - 1 && styles.beadCurrent,
-                ]}
-              />
-            ))}
+            {Array.from({ length: totalBeads }, (_, i) =>
+              i === bead - 1 ? (
+                <CurrentBead key={i} beadKey={`${index}-${bead}`} reduced={reducedMotion} />
+              ) : (
+                <View
+                  key={i}
+                  style={[styles.bead, i < bead ? styles.beadDone : styles.beadTodo]}
+                />
+              ),
+            )}
           </View>
         </View>
         {totalBeads > 1 && <Text style={styles.beadLabel}>Bead {bead} of {totalBeads}</Text>}
@@ -262,7 +317,9 @@ const styles = StyleSheet.create({
   bead: { width: 17, height: 17, borderRadius: 9 },
   beadTodo: { backgroundColor: 'rgba(155,176,208,0.25)' },
   beadDone: { backgroundColor: Lumen.gold.accent2 },
-  beadCurrent: { backgroundColor: Lumen.colors.bright, transform: [{ scale: 1.3 }], shadowColor: Lumen.colors.bright, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
+  beadCurrent: { backgroundColor: Lumen.colors.bright, shadowColor: Lumen.colors.bright, shadowOpacity: 0.9, shadowRadius: 8, shadowOffset: { width: 0, height: 0 } },
+  beadSlot: { width: 17, height: 17, alignItems: 'center', justifyContent: 'center' },
+  beadHalo: { position: 'absolute', width: 27, height: 27, borderRadius: 14, backgroundColor: Lumen.colors.bright },
   beadLabel: { fontFamily: Lumen.fonts.body, marginTop: 12, color: Lumen.colors.muted, fontSize: 13 },
   stepCount: { fontFamily: Lumen.fonts.label, fontSize: 10, letterSpacing: 1.5, color: Lumen.colors.muted, textTransform: 'uppercase', marginTop: 22 },
   title: { fontFamily: Lumen.fonts.displaySemi, fontSize: 28, color: Lumen.colors.text, marginTop: 6, textAlign: 'center' },
