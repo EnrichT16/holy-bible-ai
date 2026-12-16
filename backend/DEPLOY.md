@@ -1,60 +1,64 @@
-# Deploying the AI guide backend (DigitalOcean App Platform)
+# Deploying the study companion backend (free first)
 
-The backend is a small FastAPI service that keeps the Anthropic key
-server-side and answers the app's Explain / Ask requests. Cost on the
-smallest instance is about **$5/month**.
+Anthony's standing rules, 15 and 16 December 2026: no DigitalOcean for
+now, free hosting first, and every app encrypted before it goes on any
+server. Nothing here is switched on until Anthony says yes.
 
-## Steps (about 10 minutes)
+The backend is a small FastAPI service. It answers the app's Explain and
+Ask requests using a free, open model, and it holds any secret values so
+the app never does.
 
-1. **Get an Anthropic API key** (if you don't have one yet):
-   console.anthropic.com → sign in → **API Keys** → Create key. Add a
-   little credit under Billing (a few pounds goes far — each reflection
-   is a fraction of a penny on Sonnet).
+## Where it runs (free)
 
-2. In DigitalOcean: **Create → App Platform**.
+Render's free web service is the plan: Source Directory `backend/`, run
+command `uvicorn app:app --host 0.0.0.0 --port $PORT`. Render's free
+service sleeps when idle, so the first reflection after a quiet spell
+takes up to a minute; Scripture and prayer are unaffected because they
+never touch the server. All traffic is HTTPS.
 
-3. **Source:** choose GitHub, authorize if asked, pick the
-   `EnrichT16/holy-bible-ai` repository, branch `main`.
-   - Set **Source Directory** to `backend/`. DigitalOcean will detect a
-     Python app.
+## The brain (free)
 
-4. **Resources:** one Web Service is enough — pick the smallest size
-   (Basic, 512 MB / 1 vCPU). Delete any extra resources it guesses at.
+The study companion talks to any OpenAI-compatible endpoint. The plan is
+the same free Llama brain as Oluchi Fire: Ollama on the Oracle Always Free
+server, model `llama3.2:3b`, reached over HTTPS through a Cloudflare
+Tunnel.
 
-5. **Environment variables** (App-level or on the service):
-   | Key | Value | Notes |
-   |---|---|---|
-   | `ANTHROPIC_API_KEY` | `sk-ant-…` | tick **Encrypt** |
-   | `HOLYBIBLE_MODEL` | `claude-sonnet-5` | optional (default) |
-   | `HOLYBIBLE_RATE_LIMIT` | `20` | reflections per hour per visitor |
+| Key | Value | Notes |
+|---|---|---|
+| `HOLYBIBLE_AI_PROVIDER` | `free` | the default; `claude` is paid and needs Anthony's yes |
+| `HOLYBIBLE_BRAIN_URL` | `https://<tunnel>/v1` | the Ollama endpoint |
+| `HOLYBIBLE_BRAIN_MODEL` | `llama3.2:3b` | |
+| `HOLYBIBLE_BRAIN_TOKEN` | optional | only if the tunnel is protected by a token; mark as secret |
+| `HOLYBIBLE_RATE_LIMIT` | `20` | reflections per hour per visitor |
 
-6. **Run command** (if it asks): `uvicorn app:app --host 0.0.0.0 --port $PORT`
+With no brain set, `/api/health` shows `"guide_configured": false` and the
+app says the guide is resting. Nothing else breaks.
 
-7. Create the app and wait for the build. When it's live you get a URL like
-   `https://holy-bible-backend-abc12.ondigitalocean.app`.
+## Encryption and privacy
 
-8. **Check it:** open `<your-url>/api/health` — you should see
-   `"status": "online"` and `"claude_configured": true`.
-
-9. **Point the app at it:** in `mobile/app.json`, set
-   `extra.backendUrl` to your URL (no trailing slash), rebuild the web
-   export, and redeploy — or hand the URL to Claude Code and it will do
-   this step.
+The backend stores nothing: no passages, no questions, no accounts. The
+Prayer Circle lives in Supabase, which encrypts its disks at rest, but
+Supabase holds those keys, so it does not meet the "keys the server
+company does not hold" rule in full. Prayer intentions should be
+encrypted on the phone before upload before the Circle is opened to the
+public; that is recorded as an open item in docs/PHASE-3-STATUS.md.
 
 ## Waking the voice calls (Phase 3 · Slice 2)
 
-The Prayer Circle's voice calls travel over **LiveKit Cloud**, which has
-a free tier that comfortably covers a small community. Until these three
-variables are set, the app simply says calls are not yet awake — nothing
-else is affected.
+The Prayer Circle's voice calls travel over LiveKit, which is open source
+(Apache 2.0). Calls stay off until `HOLYBIBLE_VOICE_CALLS=on` is set,
+even when the LiveKit values are present. See docs/VOICE-CALLS-FREE.md for
+the free self-hosted route on the Oracle server, which needs no account
+with LiveKit at all. The steps below are the alternative, LiveKit Cloud's
+free plan, which needs an account and so needs Anthony's yes first.
 
 1. Create a free account at **cloud.livekit.io** and make a project
    (call it anything — "Holy Bible" is fine).
 2. In the LiveKit project: **Settings → Keys → Create key**. It shows a
    websocket URL (`wss://…livekit.cloud`), an API key, and an API
    secret.
-3. In DigitalOcean, on the backend service, add three environment
-   variables and redeploy:
+3. On the backend service, add these environment variables and redeploy
+   (plus `HOLYBIBLE_VOICE_CALLS` = `on`):
    | Key | Value | Notes |
    |---|---|---|
    | `LIVEKIT_URL` | `wss://…livekit.cloud` | the project's URL |
@@ -77,7 +81,7 @@ says gently that giving is nearly ready.
 
 1. In the Stripe dashboard: **Developers → API keys** — copy the
    **Secret key** (`sk_live_…`, or `sk_test_…` to try it first).
-2. On the DigitalOcean service, add the environment variable
+2. On the backend service, add the environment variable
    `STRIPE_SECRET_KEY` with that value — tick **Encrypt** — and
    redeploy.
 3. **Check it:** `<your-url>/api/health` should say

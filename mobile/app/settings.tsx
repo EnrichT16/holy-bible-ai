@@ -6,6 +6,7 @@ import { useTheme } from '@/theme/ThemeContext';
 import { Screen, Card, Label } from '@/components/ui';
 import { useVersion } from '@/state/VersionContext';
 import { useSettings, TEXT_SIZES } from '@/state/SettingsContext';
+import * as Speech from '@/lib/speech';
 import { useAccount } from '@/state/AccountContext';
 import { VERSIONS } from '@/data/versions';
 
@@ -16,7 +17,7 @@ import { VERSIONS } from '@/data/versions';
 export default function Settings() {
   const router = useRouter();
   const { versionId, setVersion } = useVersion();
-  const { textSize, textScale, setTextSize } = useSettings();
+  const { textSize, textScale, setTextSize, voiceGender, setVoice } = useSettings();
   const { isPinned, pinnedName, setTheme, clearPin } = useTheme();
   const { status, profile, available } = useAccount();
 
@@ -109,6 +110,36 @@ export default function Settings() {
           <Text style={[styles.preview, { fontSize: 20 * textScale, lineHeight: 31 * textScale }]}>
             In the beginning was the Word, and the Word was with God.
           </Text>
+        </Card>
+
+        <Label style={styles.sectionLabel}>Reading voice</Label>
+        <Card>
+          <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Reading voice">
+            {([
+              { key: 'female', label: 'Female voice' },
+              { key: 'male', label: 'Male voice' },
+            ] as const).map((v) => {
+              const active = v.key === voiceGender;
+              return (
+                <Pressable
+                  key={v.key}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => {
+                    setVoice(v.key);
+                    Speech.stop();
+                    Speech.speak(`This is the ${v.key} voice. The Lord is my shepherd.`, { rate: 0.9 });
+                  }}
+                  accessibilityRole="radio"
+                  accessibilityLabel={v.label}
+                  accessibilityHint="Chooses the voice that reads Scripture and prayers aloud, and plays a short sample"
+                  accessibilityState={{ selected: active, checked: active }}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{v.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.hint}>Used for the Bible, Listen, the guides and every prayer. Uses the free voices already on your phone or computer.</Text>
         </Card>
 
         <Label style={styles.sectionLabel}>Home theme</Label>

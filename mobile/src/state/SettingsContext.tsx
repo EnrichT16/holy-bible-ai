@@ -1,8 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { getPref, setPref } from '@/lib/storage';
+import { setVoiceGender, VoiceGender } from '@/lib/speech';
 
 /**
- * App preferences beyond version and theme: Scripture text size for now.
+ * App preferences beyond version and theme: Scripture text size, and the
+ * reading voice (male or female) used everywhere the app speaks.
  * Persisted so the reader opens the way the reader left it.
  */
 
@@ -19,16 +21,24 @@ interface SettingsState {
   textSize: TextSizeKey;
   textScale: number;
   setTextSize: (key: TextSizeKey) => void;
+  voiceGender: VoiceGender;
+  setVoice: (g: VoiceGender) => void;
 }
 
 const Ctx = createContext<SettingsState | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [textSize, setTextSizeState] = useState<TextSizeKey>('serene');
+  const [voiceGender, setVoiceState] = useState<VoiceGender>('female');
 
   useEffect(() => {
     getPref('textSize').then((v) => {
       if (v && TEXT_SIZES.some((t) => t.key === v)) setTextSizeState(v as TextSizeKey);
+    });
+    getPref('voiceGender').then((v) => {
+      const g: VoiceGender = v === 'male' ? 'male' : 'female';
+      setVoiceState(g);
+      setVoiceGender(g);
     });
   }, []);
 
@@ -41,8 +51,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setTextSizeState(key);
         setPref('textSize', key);
       },
+      voiceGender,
+      setVoice: (g: VoiceGender) => {
+        setVoiceState(g);
+        setVoiceGender(g);
+        setPref('voiceGender', g);
+      },
     };
-  }, [textSize]);
+  }, [textSize, voiceGender]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
